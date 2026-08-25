@@ -1,0 +1,251 @@
+using System;
+using System.Data;
+using System.Data.SqlClient;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace CR1
+{
+    public partial class Form1 : Form
+    {
+        string connectionString = @"Data Source=(localdb)\MSSQLLocalDB;Initial Catalog=CR1;Integrated Security=True";
+        DataTable cartTable = new DataTable();
+
+        public Form1()
+        {
+            InitializeComponent();
+            LoadItems();
+            itemPanel.Visible = false;
+            inventoryPanel.Visible = false;
+            transactionPanel.Visible = false;
+            cartTable.Columns.Add("ItemID");
+            cartTable.Columns.Add("ItemName");
+            cartTable.Columns.Add("Price");
+            cartTable.Columns.Add("Quantity");
+            cartGrid.DataSource = cartTable;
+            itemGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            itemGrid.MultiSelect = false;
+            cartGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            cartGrid.MultiSelect = false;
+        }
+
+        private SqlConnection GetConn() => new SqlConnection(connectionString);
+
+        private DataTable RunQuery(string query)
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = GetConn())
+            {
+                conn.Open();
+                new SqlDataAdapter(query, conn).Fill(dt);
+            }
+            return dt;
+        }
+
+        private void LoadItems() => itemGrid.DataSource = RunQuery("SELECT ItemID, ItemName, Price, Quantity FROM Items");
+        private void LoadInventory() => inventoryGrid.DataSource = RunQuery("SELECT ItemID, ItemName, Price, Quantity FROM Items");
+
+        private void CalculateTotal()
+        {
+            decimal total = 0;
+            foreach (DataRow row in cartTable.Rows)
+                total += Convert.ToDecimal(row["Price"]) * Convert.ToInt32(row["Quantity"]);
+            totalTxt.Text = total.ToString();
+        }
+
+        private void loginbtn_Click(object sender, EventArgs e)
+        {
+            string username = userName.Text.Trim();
+            string password = passwordtxt.Text.Trim();
+
+            if (username == "" || password == "")
+            {
+                ErrorLbl.Text = "Enter Username and Password";
+                ErrorLbl.ForeColor = Color.Red;
+                return;
+            }
+
+            using (SqlConnection conn = GetConn())
+            {
+                conn.Open();
+                SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM Employees WHERE Username=@u AND PasswordHash=@p", conn);
+                cmd.Parameters.AddWithValue("@u", username);
+                cmd.Parameters.AddWithValue("@p", password);
+                int count = (int)cmd.ExecuteScalar();
+
+                if (count > 0)
+                {
+                    loginbtn.Visible = false;
+                    label1.Visible = false;
+                    label2.Visible = false;
+                    userName.Visible = false;
+                    passwordtxt.Visible = false;
+                    ErrorLbl.Visible = false;
+                    itemPanel.Visible = true;
+                    MessageBox.Show("Welcome " + username);
+                }
+                else
+                {
+                    ErrorLbl.Text = "Wrong Username or Password";
+                    ErrorLbl.ForeColor = Color.Red;
+                }
+            }
+        }
+
+        private void logoutBtn_Click(object sender, EventArgs e)
+        {
+            itemPanel.Visible = false;
+            loginbtn.Visible = true;
+            label1.Visible = true;
+            label2.Visible = true;
+            userName.Visible = true;
+            passwordtxt.Visible = true;
+            ErrorLbl.Visible = true;
+            ErrorLbl.Text = "";
+            userName.Clear();
+            passwordtxt.Clear();
+        }
+
+        private void addBtn_Click(object sender, EventArgs e)
+        {
+            if (itemGrid.CurrentRow == null) return;
+            cartTable.Rows.Add(
+                itemGrid.CurrentRow.Cells[0].Value.ToString(),
+                itemGrid.CurrentRow.Cells[1].Value.ToString(),
+                itemGrid.CurrentRow.Cells[2].Value.ToString(), 1);
+            CalculateTotal();
+        }
+
+        private void removeBtn_Click(object sender, EventArgs e)
+        {
+            if (cartGrid.SelectedRows.Count > 0)
+            {
+                cartGrid.Rows.RemoveAt(cartGrid.SelectedRows[0].Index);
+                CalculateTotal();
+            }
+        }
+
+        private void inventoryBtn_Click(object sender, EventArgs e)
+        {
+            inventoryPanel.Visible = true;
+            inventoryPanel.BringToFront();
+            LoadInventory();
+        }
+
+        private void backBtn_Click(object sender, EventArgs e)
+        {
+            inventoryPanel.Visible = false;
+            inventoryPanel.SendToBack();
+        }
+
+        private void transactionbtn_Click(object sender, EventArgs e)
+        {
+            transactionGrid.DataSource = RunQuery("SELECT TransactionID, ItemName, Price, Quantity, Total, TransactionDate FROM Transactions ORDER BY TransactionDate DESC");
+            transactionPanel.Visible = true;
+            transactionPanel.BringToFront();
+        }
+
+        private void transactionBackBtn_Click(object sender, EventArgs e)
+        {
+            transactionPanel.Visible = false;
+            transactionPanel.SendToBack();
+        }
+
+        private void checkoutbtn_Click(object sender, EventArgs e)
+        {
+            if (cartTable.Rows.Count == 0) { MessageBox.Show("Cart Empty"); return; }
+            if (MessageBox.Show("Total = " + totalTxt.Text, "Checkout", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+
+            using (SqlConnection conn = GetConn())
+            {
+                conn.Open();
+                foreach (DataRow row in cartTable.Rows)
+                {
+                    SqlCommand cmd = new SqlCommand("UPDATE Items SET Quantity = Quantity - @q WHERE ItemID=@id", conn);
+                    cmd.Parameters.AddWithValue("@q", row["Quantity"]);
+                    cmd.Parameters.AddWithValue("@id", row["ItemID"]);
+                    cmd.ExecuteNonQuery();
+
+                    SqlCommand t = new SqlCommand("INSERT INTO Transactions(ItemID,ItemName,Price,Quantity,Total) VALUES(@id,@name,@price,@qty,@total)", conn);
+                    t.Parameters.AddWithValue("@id", row["ItemID"]);
+                    t.Parameters.AddWithValue("@name", row["ItemName"]);
+                    t.Parameters.AddWithValue("@price", row["Price"]);
+                    t.Parameters.AddWithValue("@qty", row["Quantity"]);
+                    t.Parameters.AddWithValue("@total", Convert.ToDecimal(row["Price"]) * Convert.ToInt32(row["Quantity"]));
+                    t.ExecuteNonQuery();
+                }
+                cartTable.Rows.Clear();
+                totalTxt.Text = "0";
+                LoadItems();
+                MessageBox.Show("Checkout Complete");
+            }
+        }
+
+        private void addItemBtn_Click(object sender, EventArgs e)
+        {
+            string name = Microsoft.VisualBasic.Interaction.InputBox("Enter Item Name");
+            if (name.Trim() == "") return;
+            string price = Microsoft.VisualBasic.Interaction.InputBox("Enter Price");
+            if (price.Trim() == "") return;
+            string qty = Microsoft.VisualBasic.Interaction.InputBox("Enter Quantity");
+            if (qty.Trim() == "") return;
+
+            using (SqlConnection conn = GetConn())
+            {
+                conn.Open();
+                SqlCommand cmd = new SqlCommand("INSERT INTO Items(ItemName,Price,Quantity) VALUES(@n,@p,@q)", conn);
+                cmd.Parameters.AddWithValue("@n", name);
+                cmd.Parameters.AddWithValue("@p", price);
+                cmd.Parameters.AddWithValue("@q", qty);
+                cmd.ExecuteNonQuery();
+                MessageBox.Show("Item Added");
+                LoadInventory();
+                LoadItems();
+            }
+        }
+
+        private void editItemBtn_Click(object sender, EventArgs e)
+        {
+            if (inventoryGrid.CurrentRow == null) return;
+            string id = inventoryGrid.CurrentRow.Cells[0].Value.ToString();
+            string name = Microsoft.VisualBasic.Interaction.InputBox("Edit Name", "", inventoryGrid.CurrentRow.Cells[1].Value.ToString());
+            if (name.Trim() == "") return;
+            string price = Microsoft.VisualBasic.Interaction.InputBox("Edit Price", "", inventoryGrid.CurrentRow.Cells[2].Value.ToString());
+            if (price.Trim() == "") return;
+            string qty = Microsoft.VisualBasic.Interaction.InputBox("Edit Quantity", "", inventoryGrid.CurrentRow.Cells[3].Value.ToString());
+            if (qty.Trim() == "") return;
+
+            using (SqlConnection conn = GetConn())
+            {
+                conn.Open();
+                SqlCommand cmd = new SqlCommand("UPDATE Items SET ItemName=@n, Price=@p, Quantity=@q WHERE ItemID=@id", conn);
+                cmd.Parameters.AddWithValue("@n", name);
+                cmd.Parameters.AddWithValue("@p", price);
+                cmd.Parameters.AddWithValue("@q", qty);
+                cmd.Parameters.AddWithValue("@id", id);
+                cmd.ExecuteNonQuery();
+                MessageBox.Show("Item Updated");
+                LoadInventory();
+                LoadItems();
+            }
+        }
+
+        private void deleteItemBtn_Click(object sender, EventArgs e)
+        {
+            if (inventoryGrid.CurrentRow == null) return;
+            if (MessageBox.Show("Delete Item?", "Delete", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            string id = inventoryGrid.CurrentRow.Cells[0].Value.ToString();
+
+            using (SqlConnection conn = GetConn())
+            {
+                conn.Open();
+                SqlCommand cmd = new SqlCommand("DELETE FROM Items WHERE ItemID=@id", conn);
+                cmd.Parameters.AddWithValue("@id", id);
+                cmd.ExecuteNonQuery();
+                MessageBox.Show("Item Deleted");
+                LoadInventory();
+                LoadItems();
+            }
+        }
+    }
+}
